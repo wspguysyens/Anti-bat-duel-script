@@ -1,0 +1,552 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local LocalPlayer = Players.LocalPlayer
+local UIS = UserInputService
+
+local State = {
+    antiBatActive = false,
+    infJumpActive = false,
+    antiBatThread = nil,
+    infJumpThread = nil,
+    guiVisible = true
+}
+
+local antiBatBind = { type = "keyboard", value = Enum.KeyCode.O }
+local infJumpBind = { type = "keyboard", value = Enum.KeyCode.I }
+local guiToggleBind = { type = "keyboard", value = Enum.KeyCode.LeftBracket }
+
+local CONFIG_FILE = "SweetHubAntiBat_config.json"
+
+local function getKeyName(keyCode)
+    local name = tostring(keyCode):gsub("Enum.KeyCode.", "")
+    local map = {
+        LeftControl="LCTRL", RightControl="RCTRL", LeftShift="LSHIFT",
+        RightShift="RSHIFT", LeftAlt="LALT", RightAlt="RALT",
+        LeftBracket="LeftBracket", RightBracket="RightBracket",
+        ButtonA="A", ButtonB="B", ButtonX="X", ButtonY="Y",
+        ButtonL1="LB", ButtonR1="RB", ButtonL2="LT", ButtonR2="RT",
+        ButtonStart="START", ButtonSelect="SELECT",
+        LeftThumbstick="L3", RightThumbstick="R3",
+    }
+    return map[name] or (name:sub(1,8):upper())
+end
+
+local function saveConfig()
+    pcall(function()
+        if writefile then
+            writefile(CONFIG_FILE, HttpService:JSONEncode({
+                antiBatType = antiBatBind.type,
+                antiBatValue = tostring(antiBatBind.value):gsub("Enum.KeyCode.", ""),
+                infJumpType = infJumpBind.type,
+                infJumpValue = tostring(infJumpBind.value):gsub("Enum.KeyCode.", ""),
+                guiToggleType = guiToggleBind.type,
+                guiToggleValue = tostring(guiToggleBind.value):gsub("Enum.KeyCode.", "")
+            }))
+        end
+    end)
+end
+
+local function loadConfig()
+    local ok, raw = pcall(function() return readfile and readfile(CONFIG_FILE) end)
+    if not ok or not raw or raw == "" then return end
+    local p, cfg = pcall(HttpService.JSONDecode, HttpService, raw)
+    if not p or not cfg then return end
+    local ab = Enum.KeyCode[cfg.antiBatValue]
+    if ab then antiBatBind = { type = cfg.antiBatType, value = ab } end
+    local ij = Enum.KeyCode[cfg.infJumpValue]
+    if ij then infJumpBind = { type = cfg.infJumpType, value = ij } end
+    local gt = Enum.KeyCode[cfg.guiToggleValue]
+    if gt then guiToggleBind = { type = cfg.guiToggleType, value = gt } end
+end
+pcall(loadConfig)
+
+-- ANTI BAT
+local antiBatStatusLabel, antiBatMainBtn
+
+local function updateAntiBatVisuals()
+    local on = State.antiBatActive
+    if antiBatStatusLabel then
+        antiBatStatusLabel.Text = on and "✦ ANTI BAT : ACTIVE" or "○ ANTI BAT : INACTIVE"
+        antiBatStatusLabel.TextColor3 = on and Color3.fromRGB(255, 107, 157) or Color3.fromRGB(130, 80, 100)
+    end
+    if antiBatMainBtn then
+        antiBatMainBtn.Text = on and "⏹ DISABLE" or "▶ ENABLE"
+        antiBatMainBtn.BackgroundColor3 = on and Color3.fromRGB(40, 20, 30) or Color3.fromRGB(255, 107, 157)
+        antiBatMainBtn.TextColor3 = on and Color3.fromRGB(200, 150, 170) or Color3.fromRGB(255, 255, 255)
+    end
+end
+
+local function toggleAntiBat()
+    State.antiBatActive = not State.antiBatActive
+    if State.antiBatActive then
+        if State.antiBatThread then State.antiBatThread:Disconnect() end
+        State.antiBatThread = RunService.Heartbeat:Connect(function()
+            local char = LocalPlayer.Character
+            if not char then return end
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            local hrp = char:FindFirstChild("HumanoidRootPart")
+            if not hum or not hrp then return end
+            if hum.MoveDirection.Magnitude <= 0 then return end
+            local vel = hrp.Velocity
+            hrp.Velocity = Vector3.new(vel.X * 50, 50, vel.Z * 50)
+            RunService.RenderStepped:Wait()
+            hrp.Velocity = vel + Vector3.new(0, 0.05, 0)
+        end)
+    else
+        if State.antiBatThread then State.antiBatThread:Disconnect() State.antiBatThread = nil end
+    end
+    updateAntiBatVisuals()
+end
+
+-- INF JUMP
+local infJumpStatusLabel, infJumpKnob, infJumpTrack
+local jumpHeld = false
+local lastJumpBoostTime = 0
+local JUMP_BOOST_INTERVAL = 0.05
+
+task.spawn(function()
+    local pg = LocalPlayer:WaitForChild("PlayerGui", 10)
+    if not pg then return end
+    local function hookBtn(btn)
+        if btn:IsA("GuiButton") and btn.Name == "JumpButton" and not btn:GetAttribute("Hooked") then
+            btn:SetAttribute("Hooked", true)
+            btn.MouseButton1Down:Connect(function() if State.infJumpActive then jumpHeld = true end end)
+            btn.MouseButton1Up:Connect(function() jumpHeld = false end)
+            btn.MouseLeave:Connect(function() jumpHeld = false end)
+        end
+    end
+    for _, d in ipairs(pg:GetDescendants()) do hookBtn(d) end
+    pg.DescendantAdded:Connect(hookBtn)
+end)
+
+UIS.JumpRequest:Connect(function()
+    if State.infJumpActive then jumpHeld = true task.wait(0.05) jumpHeld = false end
+end)
+UIS.InputBegan:Connect(function(inp, gpe)
+    if gpe then return end
+    if State.infJumpActive and inp.UserInputType == Enum.UserInputType.Keyboard and inp.KeyCode == Enum.KeyCode.Space then
+        jumpHeld = true
+    end
+end)
+UIS.InputEnded:Connect(function(inp)
+    if inp.UserInputType == Enum.UserInputType.Keyboard and inp.KeyCode == Enum.KeyCode.Space then
+        jumpHeld = false
+    end
+end)
+
+local function startInfJumpLoop()
+    if State.infJumpThread then State.infJumpThread:Disconnect() end
+    State.infJumpThread = RunService.Stepped:Connect(function()
+        if not State.infJumpActive or not jumpHeld then return end
+        local now = tick()
+        if now - lastJumpBoostTime < JUMP_BOOST_INTERVAL then return end
+        lastJumpBoostTime = now
+        local char = LocalPlayer.Character
+        if not char then return end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if not hum or not hrp or hum.Health <= 0 then return end
+        local vel = hrp.AssemblyLinearVelocity
+        if vel.Y < 55 then hrp.AssemblyLinearVelocity = Vector3.new(vel.X, 65, vel.Z) end
+    end)
+end
+
+local function stopInfJumpLoop()
+    if State.infJumpThread then State.infJumpThread:Disconnect() State.infJumpThread = nil end
+    jumpHeld = false
+    lastJumpBoostTime = 0
+end
+
+local function updateInfJumpVisuals()
+    local on = State.infJumpActive
+    if infJumpStatusLabel then
+        infJumpStatusLabel.Text = on and "● ACTIVE" or "○ INACTIVE"
+        infJumpStatusLabel.TextColor3 = on and Color3.fromRGB(255, 107, 157) or Color3.fromRGB(100, 70, 80)
+    end
+    if infJumpKnob and infJumpTrack then
+        TweenService:Create(infJumpKnob, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+            Position = on and UDim2.new(1, -14, 0.5, -6) or UDim2.new(0, 2, 0.5, -6),
+            BackgroundColor3 = on and Color3.fromRGB(255,255,255) or Color3.fromRGB(100,70,80)
+        }):Play()
+        TweenService:Create(infJumpTrack, TweenInfo.new(0.3, Enum.EasingStyle.Quad), {
+            BackgroundColor3 = on and Color3.fromRGB(255, 107, 157) or Color3.fromRGB(40, 20, 30)
+        }):Play()
+    end
+end
+
+local function toggleInfJump()
+    State.infJumpActive = not State.infJumpActive
+    if State.infJumpActive then startInfJumpLoop() else stopInfJumpLoop() end
+    updateInfJumpVisuals()
+end
+
+LocalPlayer.CharacterAdded:Connect(function()
+    if State.infJumpActive then stopInfJumpLoop() startInfJumpLoop() end
+end)
+
+-- GUI
+local gui = Instance.new("ScreenGui")
+gui.Name = "SweetHubAntiBat"
+gui.ResetOnSpawn = false
+pcall(function()
+    gui.Parent = game:GetService("CoreGui")
+    if syn and syn.protect_gui then syn.protect_gui(gui) end
+end)
+if not gui.Parent then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+local main = Instance.new("Frame")
+main.Size = UDim2.new(0, 240, 0, 290)
+main.Position = UDim2.new(0.5, -120, 0.3, 0)
+main.BackgroundColor3 = Color3.fromRGB(10, 6, 12)
+main.BorderSizePixel = 0
+main.ClipsDescendants = true
+main.Parent = gui
+
+local mainCorner = Instance.new("UICorner")
+mainCorner.CornerRadius = UDim.new(0, 16)
+mainCorner.Parent = main
+
+local glowStroke = Instance.new("Frame")
+glowStroke.Size = UDim2.new(1, 6, 1, 6)
+glowStroke.Position = UDim2.new(-3, 0, -3, 0)
+glowStroke.BackgroundColor3 = Color3.fromRGB(255, 107, 157)
+glowStroke.BackgroundTransparency = 0.85
+glowStroke.BorderSizePixel = 0
+glowStroke.ZIndex = 0
+glowStroke.Parent = main
+Instance.new("UICorner", glowStroke).CornerRadius = UDim.new(0, 20)
+
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Color = Color3.fromRGB(255, 107, 157)
+mainStroke.Thickness = 1.5
+mainStroke.Transparency = 0.2
+mainStroke.Parent = main
+
+-- HEADER
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 56)
+header.BackgroundColor3 = Color3.fromRGB(16, 8, 18)
+header.BorderSizePixel = 0
+header.Parent = main
+Instance.new("UICorner", header).CornerRadius = UDim.new(0, 16)
+
+-- Header glow line
+local headerLine = Instance.new("Frame")
+headerLine.Position = UDim2.new(0, 0, 1, -2)
+headerLine.Size = UDim2.new(1, 0, 0, 2)
+headerLine.BackgroundColor3 = Color3.fromRGB(255, 107, 157)
+headerLine.BackgroundTransparency = 0.3
+headerLine.BorderSizePixel = 0
+headerLine.Parent = header
+
+-- Title with cool gradient effect
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Position = UDim2.new(0, 14, 0, 6)
+titleLabel.Size = UDim2.new(1, -60, 0, 24)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "🌸 Sweet Hub"
+titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+titleLabel.Font = Enum.Font.GothamBlack
+titleLabel.TextSize = 18
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.Parent = header
+
+-- Glow behind title text
+local titleGlow = Instance.new("TextLabel")
+titleGlow.Position = UDim2.new(0, 14, 0, 6)
+titleGlow.Size = UDim2.new(1, -60, 0, 24)
+titleGlow.BackgroundTransparency = 1
+titleGlow.Text = "🌸 Sweet Hub"
+titleGlow.TextColor3 = Color3.fromRGB(255, 107, 157)
+titleGlow.Font = Enum.Font.GothamBlack
+titleGlow.TextSize = 18
+titleGlow.TextXAlignment = Enum.TextXAlignment.Left
+titleGlow.TextTransparency = 0.7
+titleGlow.ZIndex = 0
+titleGlow.Parent = header
+
+-- Subtitle with glow
+local subtitleLabel = Instance.new("TextLabel")
+subtitleLabel.Position = UDim2.new(0, 14, 0, 32)
+subtitleLabel.Size = UDim2.new(1, -60, 0, 16)
+subtitleLabel.BackgroundTransparency = 1
+subtitleLabel.Text = "✦  discord.gg/SweetHub  ✦"
+subtitleLabel.TextColor3 = Color3.fromRGB(255, 107, 157)
+subtitleLabel.Font = Enum.Font.GothamBold
+subtitleLabel.TextSize = 11
+subtitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+subtitleLabel.Parent = header
+
+local subtitleGlow = Instance.new("TextLabel")
+subtitleGlow.Position = UDim2.new(0, 14, 0, 32)
+subtitleGlow.Size = UDim2.new(1, -60, 0, 16)
+subtitleGlow.BackgroundTransparency = 1
+subtitleGlow.Text = "✦  discord.gg/SweetHub  ✦"
+subtitleGlow.TextColor3 = Color3.fromRGB(255, 107, 157)
+subtitleGlow.Font = Enum.Font.GothamBold
+subtitleGlow.TextSize = 11
+subtitleGlow.TextXAlignment = Enum.TextXAlignment.Left
+subtitleGlow.TextTransparency = 0.6
+subtitleGlow.ZIndex = 0
+subtitleGlow.Parent = header
+
+local minimizeBtn = Instance.new("TextButton")
+minimizeBtn.Position = UDim2.new(1, -32, 0.5, -10)
+minimizeBtn.Size = UDim2.new(0, 20, 0, 20)
+minimizeBtn.BackgroundColor3 = Color3.fromRGB(30, 15, 25)
+minimizeBtn.BorderSizePixel = 0
+minimizeBtn.Text = "−"
+minimizeBtn.TextColor3 = Color3.fromRGB(200, 130, 170)
+minimizeBtn.Font = Enum.Font.GothamBold
+minimizeBtn.TextSize = 16
+minimizeBtn.Parent = header
+Instance.new("UICorner", minimizeBtn).CornerRadius = UDim.new(0, 6)
+
+-- STATUS LINE
+antiBatStatusLabel = Instance.new("TextLabel")
+antiBatStatusLabel.Position = UDim2.new(0, 14, 0, 66)
+antiBatStatusLabel.Size = UDim2.new(1, -28, 0, 14)
+antiBatStatusLabel.BackgroundTransparency = 1
+antiBatStatusLabel.Text = "○ ANTI BAT : INACTIVE"
+antiBatStatusLabel.TextColor3 = Color3.fromRGB(130, 80, 100)
+antiBatStatusLabel.Font = Enum.Font.GothamBold
+antiBatStatusLabel.TextSize = 10
+antiBatStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+antiBatStatusLabel.Parent = main
+
+-- BIG ENABLE BUTTON
+antiBatMainBtn = Instance.new("TextButton")
+antiBatMainBtn.Position = UDim2.new(0, 12, 0, 84)
+antiBatMainBtn.Size = UDim2.new(1, -24, 0, 42)
+antiBatMainBtn.BackgroundColor3 = Color3.fromRGB(255, 107, 157)
+antiBatMainBtn.BorderSizePixel = 0
+antiBatMainBtn.Text = "▶ ENABLE"
+antiBatMainBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+antiBatMainBtn.Font = Enum.Font.GothamBlack
+antiBatMainBtn.TextSize = 14
+antiBatMainBtn.Parent = main
+local btnCorner = Instance.new("UICorner")
+btnCorner.CornerRadius = UDim.new(0, 10)
+btnCorner.Parent = antiBatMainBtn
+
+local btnGlow = Instance.new("Frame")
+btnGlow.Size = UDim2.new(1, 8, 1, 8)
+btnGlow.Position = UDim2.new(-4, 0, -4, 0)
+btnGlow.BackgroundColor3 = Color3.fromRGB(255, 107, 157)
+btnGlow.BackgroundTransparency = 0.85
+btnGlow.BorderSizePixel = 0
+btnGlow.ZIndex = 0
+btnGlow.Parent = antiBatMainBtn
+Instance.new("UICorner", btnGlow).CornerRadius = UDim.new(0, 14)
+
+antiBatMainBtn.MouseButton1Click:Connect(toggleAntiBat)
+
+-- INF JUMP ROW
+local ijRow = Instance.new("Frame")
+ijRow.Position = UDim2.new(0, 12, 0, 138)
+ijRow.Size = UDim2.new(1, -24, 0, 44)
+ijRow.BackgroundColor3 = Color3.fromRGB(16, 8, 18)
+ijRow.BorderSizePixel = 0
+ijRow.Parent = main
+Instance.new("UICorner", ijRow).CornerRadius = UDim.new(0, 10)
+local ijStroke = Instance.new("UIStroke")
+ijStroke.Color = Color3.fromRGB(255, 107, 157)
+ijStroke.Thickness = 0.5
+ijStroke.Transparency = 0.6
+ijStroke.Parent = ijRow
+
+local ijClickBtn = Instance.new("TextButton")
+ijClickBtn.Size = UDim2.new(1, 0, 1, 0)
+ijClickBtn.BackgroundTransparency = 1
+ijClickBtn.Text = ""
+ijClickBtn.ZIndex = 2
+ijClickBtn.Parent = ijRow
+ijClickBtn.MouseButton1Click:Connect(toggleInfJump)
+
+local ijNameLabel = Instance.new("TextLabel")
+ijNameLabel.Position = UDim2.new(0, 12, 0, 6)
+ijNameLabel.Size = UDim2.new(1, -65, 0, 15)
+ijNameLabel.BackgroundTransparency = 1
+ijNameLabel.Text = "∞ Infinite Jump"
+ijNameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+ijNameLabel.Font = Enum.Font.GothamBold
+ijNameLabel.TextSize = 11
+ijNameLabel.TextXAlignment = Enum.TextXAlignment.Left
+ijNameLabel.ZIndex = 2
+ijNameLabel.Parent = ijRow
+
+infJumpStatusLabel = Instance.new("TextLabel")
+infJumpStatusLabel.Position = UDim2.new(0, 12, 0, 25)
+infJumpStatusLabel.Size = UDim2.new(1, -65, 0, 12)
+infJumpStatusLabel.BackgroundTransparency = 1
+infJumpStatusLabel.Text = "○ INACTIVE"
+infJumpStatusLabel.TextColor3 = Color3.fromRGB(100, 70, 80)
+infJumpStatusLabel.Font = Enum.Font.GothamMedium
+infJumpStatusLabel.TextSize = 8
+infJumpStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+infJumpStatusLabel.ZIndex = 2
+infJumpStatusLabel.Parent = ijRow
+
+infJumpTrack = Instance.new("Frame")
+infJumpTrack.Position = UDim2.new(1, -50, 0.5, -10)
+infJumpTrack.Size = UDim2.new(0, 40, 0, 20)
+infJumpTrack.BackgroundColor3 = Color3.fromRGB(40, 20, 30)
+infJumpTrack.BorderSizePixel = 0
+infJumpTrack.ZIndex = 3
+infJumpTrack.Parent = ijRow
+Instance.new("UICorner", infJumpTrack).CornerRadius = UDim.new(1, 0)
+
+infJumpKnob = Instance.new("Frame")
+infJumpKnob.Position = UDim2.new(0, 2, 0.5, -6)
+infJumpKnob.Size = UDim2.new(0, 12, 0, 12)
+infJumpKnob.BackgroundColor3 = Color3.fromRGB(100, 70, 80)
+infJumpKnob.BorderSizePixel = 0
+infJumpKnob.ZIndex = 4
+infJumpKnob.Parent = infJumpTrack
+Instance.new("UICorner", infJumpKnob).CornerRadius = UDim.new(1, 0)
+
+-- TOGGLE KEY ROW
+local keyRowFrame = Instance.new("Frame")
+keyRowFrame.Position = UDim2.new(0, 12, 0, 192)
+keyRowFrame.Size = UDim2.new(1, -24, 0, 36)
+keyRowFrame.BackgroundColor3 = Color3.fromRGB(16, 8, 18)
+keyRowFrame.BorderSizePixel = 0
+keyRowFrame.Parent = main
+Instance.new("UICorner", keyRowFrame).CornerRadius = UDim.new(0, 8)
+local keyRowStroke = Instance.new("UIStroke")
+keyRowStroke.Color = Color3.fromRGB(255, 107, 157)
+keyRowStroke.Thickness = 0.5
+keyRowStroke.Transparency = 0.6
+keyRowStroke.Parent = keyRowFrame
+
+local toggleKeyLabel = Instance.new("TextLabel")
+toggleKeyLabel.Position = UDim2.new(0, 12, 0, 0)
+toggleKeyLabel.Size = UDim2.new(0.5, 0, 1, 0)
+toggleKeyLabel.BackgroundTransparency = 1
+toggleKeyLabel.Text = "⌨ Toggle GUI :"
+toggleKeyLabel.TextColor3 = Color3.fromRGB(200, 150, 170)
+toggleKeyLabel.Font = Enum.Font.GothamBold
+toggleKeyLabel.TextSize = 10
+toggleKeyLabel.TextXAlignment = Enum.TextXAlignment.Left
+toggleKeyLabel.ZIndex = 2
+toggleKeyLabel.Parent = keyRowFrame
+
+local guiKeyBtn = Instance.new("TextButton")
+guiKeyBtn.Position = UDim2.new(0.5, 0, 0.5, -10)
+guiKeyBtn.Size = UDim2.new(0.4, 0, 0, 20)
+guiKeyBtn.BackgroundColor3 = Color3.fromRGB(30, 15, 25)
+guiKeyBtn.BorderSizePixel = 0
+guiKeyBtn.Text = getKeyName(guiToggleBind.value)
+guiKeyBtn.TextColor3 = Color3.fromRGB(220, 170, 190)
+guiKeyBtn.Font = Enum.Font.GothamBold
+guiKeyBtn.TextSize = 9
+guiKeyBtn.ZIndex = 3
+guiKeyBtn.Parent = keyRowFrame
+Instance.new("UICorner", guiKeyBtn).CornerRadius = UDim.new(0, 4)
+local guiKeyStroke = Instance.new("UIStroke")
+guiKeyStroke.Color = Color3.fromRGB(255, 107, 157)
+guiKeyStroke.Thickness = 0.5
+guiKeyStroke.Transparency = 0.5
+guiKeyStroke.Parent = guiKeyBtn
+
+-- SAVE ROW
+local saveRowFrame = Instance.new("Frame")
+saveRowFrame.Position = UDim2.new(0, 12, 0, 238)
+saveRowFrame.Size = UDim2.new(1, -24, 0, 34)
+saveRowFrame.BackgroundColor3 = Color3.fromRGB(16, 8, 18)
+saveRowFrame.BorderSizePixel = 0
+saveRowFrame.Parent = main
+Instance.new("UICorner", saveRowFrame).CornerRadius = UDim.new(0, 8)
+local saveStroke = Instance.new("UIStroke")
+saveStroke.Color = Color3.fromRGB(255, 107, 157)
+saveStroke.Thickness = 0.5
+saveStroke.Transparency = 0.6
+saveStroke.Parent = saveRowFrame
+
+local saveBtn = Instance.new("TextButton")
+saveBtn.Position = UDim2.new(0, 6, 0, 4)
+saveBtn.Size = UDim2.new(1, -12, 1, -8)
+saveBtn.BackgroundColor3 = Color3.fromRGB(30, 15, 25)
+saveBtn.BorderSizePixel = 0
+saveBtn.Text = "💾  Save Config"
+saveBtn.TextColor3 = Color3.fromRGB(200, 150, 170)
+saveBtn.Font = Enum.Font.GothamBold
+saveBtn.TextSize = 9
+saveBtn.ZIndex = 2
+saveBtn.Parent = saveRowFrame
+Instance.new("UICorner", saveBtn).CornerRadius = UDim.new(0, 6)
+
+-- DRAGGABLE
+local dragging, dragStart, startPos
+header.InputBegan:Connect(function(inp)
+    if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true dragStart = inp.Position startPos = main.Position
+    end
+end)
+UIS.InputChanged:Connect(function(inp)
+    if dragging and inp.UserInputType == Enum.UserInputType.MouseMovement then
+        local d = inp.Position - dragStart
+        main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+    end
+end)
+UIS.InputEnded:Connect(function(inp)
+    if inp.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+end)
+
+-- MINIMIZE
+local minimized = false
+minimizeBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    minimizeBtn.Text = minimized and "+" or "−"
+    TweenService:Create(main, TweenInfo.new(0.3, Enum.EasingStyle.Quad), {
+        Size = UDim2.new(0, 240, 0, minimized and 56 or 290)
+    }):Play()
+end)
+
+-- REBIND GUI TOGGLE
+local listeningGT = false
+guiKeyBtn.MouseButton1Click:Connect(function()
+    if listeningGT then return end
+    listeningGT = true
+    guiKeyBtn.Text = "..."
+    local conn
+    conn = UIS.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.Keyboard and inp.KeyCode ~= Enum.KeyCode.Unknown then
+            conn:Disconnect()
+            guiToggleBind = { type = "keyboard", value = inp.KeyCode }
+            guiKeyBtn.Text = getKeyName(inp.KeyCode)
+            listeningGT = false
+            saveConfig()
+        end
+    end)
+end)
+
+-- SAVE
+saveBtn.MouseButton1Click:Connect(function()
+    local ok = pcall(saveConfig)
+    saveBtn.Text = ok and "✓  Saved!" or "✗  Failed!"
+    task.delay(1.5, function()
+        if saveBtn and saveBtn.Parent then saveBtn.Text = "💾  Save Config" end
+    end)
+end)
+
+-- HOTKEYS
+UIS.InputBegan:Connect(function(inp, gpe)
+    if gpe or listeningGT then return end
+    if inp.UserInputType ~= Enum.UserInputType.Keyboard then return end
+    if inp.KeyCode == guiToggleBind.value then
+        State.guiVisible = not State.guiVisible
+        main.Visible = State.guiVisible
+    elseif inp.KeyCode == antiBatBind.value then
+        toggleAntiBat()
+    elseif inp.KeyCode == infJumpBind.value then
+        toggleInfJump()
+    end
+end)
+
+-- Init visuals
+updateAntiBatVisuals()
+updateInfJumpVisuals()
